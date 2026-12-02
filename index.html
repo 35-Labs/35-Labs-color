@@ -63,6 +63,11 @@ figure.dragging{opacity:.35}
 .pager button{width:38px;height:38px;border:1px solid var(--line);border-radius:50%}
 .pager button[aria-current=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 
+/* export button (hidden on the published site) and read-only look */
+.export{position:fixed;left:16px;bottom:16px;z-index:5;padding:9px 16px;border:1px solid var(--line);border-radius:99px;background:var(--card);color:var(--muted);font-size:.8rem;transition:color .2s,border-color .2s}
+.export:hover{color:var(--ink);border-color:var(--accent)}
+.export:disabled{opacity:.6;cursor:default}
+body.pub .edit{cursor:default;pointer-events:none;border-bottom-color:transparent!important;background:none!important}
 /* contact pop-up */
 .modal{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.72);z-index:20;opacity:0;visibility:hidden;transition:opacity .35s ease,visibility 0s linear .35s;overflow:auto}
 .modal.on{opacity:1;visibility:visible;transition:opacity .35s ease}
@@ -155,6 +160,8 @@ figure:hover .swap,.swap:focus-visible{opacity:1}
   </footer>
 </main>
 
+<button class="export" id="exportBtn" type="button">Export for GitHub</button>
+
 <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
   <div class="sheet">
     <button class="mclose" id="mClose" type="button" aria-label="Close">&times;</button>
@@ -173,6 +180,9 @@ figure:hover .swap,.swap:focus-visible{opacity:1}
 </div>
 
 <script>
+const PRISTINE = "<!DOCTYPE html>\n" + document.documentElement.outerHTML; // clean copy of this page, used by the export
+const PUB = window.PUBLISHED || null, EDIT = !PUB; // PUBLISHED is only present in the exported (public) version
+if (PUB) document.body.classList.add("pub");
 /* ============================================================
    EDIT THIS BLOCK: replace every value with your own content.
    Image fields accept any URL or a data: URI. Leave "" to show
@@ -205,15 +215,17 @@ $("ig").href = SITE.instagram;
 /* tabs */
 /* portfolio grid + pagination */
 const months = ["Jan.", "Feb.", "Mar.", "Apr.", "May.", "Jun.", "Jul.", "Aug.", "Sep.", "Oct.", "Nov.", "Dec."];
-const works = SITE.portfolio.length ? SITE.portfolio : Array.from({ length: 24 }, (_, i) => ({
+const works = PUB ? PUB.works : SITE.portfolio.length ? SITE.portfolio : Array.from({ length: 24 }, (_, i) => ({
   img: "", client: `Client ${String(i + 1).padStart(2, "0")}`, date: `${months[(9 - i + 120) % 12]} ${26 - Math.floor((i + 2) / 12)}`
 }));
 let page = 1;
 let order = works.map((_, i) => i);
 let dragId = null, committed = false, lastMove = 0;
 let uploads = {}, extras = {}, texts = {};
+if (PUB) works.forEach((w, i) => { extras[i] = w.extras || []; });
 /* originals are kept untouched (no resizing, no recompression) in IndexedDB */
 const idb = new Promise(res => {
+  if (!EDIT) return res(null);
   try {
     const r = indexedDB.open("site-uploads", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("u");
@@ -256,7 +268,7 @@ multi.onchange = () => { addExtras(mtarget, multi.files); multi.value = ""; };
 const textOf = (idx, f) => (texts[idx] && texts[idx][f] != null) ? texts[idx][f] : works[idx][f];
 const capOf = idx => `${textOf(idx, "client")} | ${textOf(idx, "date")}`;
 function editable(idx, f, ph) {
-  const sp = el("span", { className: "edit", contentEditable: "true", spellcheck: false, title: "Click to edit", textContent: textOf(idx, f) });
+  const sp = el("span", { className: "edit", contentEditable: EDIT ? "true" : "false", spellcheck: false, title: EDIT ? "Click to edit" : "", textContent: textOf(idx, f) });
   sp.dataset.ph = ph;
   sp.onkeydown = e => {
     if (e.key === "Enter") { e.preventDefault(); sp.blur(); }
@@ -286,20 +298,20 @@ function render() {
     const own = uploads[idx] || w.img, src = own || ph(idx + 20), cap = capOf(idx);
     const fig = el("figure");
     fig.dataset.id = idx;
-    fig.onpointerdown = e => { fig.draggable = !e.target.closest(".edit, .drop, .swap, .rm"); };
+    fig.onpointerdown = e => { if (!EDIT) return; fig.draggable = !e.target.closest(".edit, .drop, .swap, .rm"); };
     fig.ondragstart = e => {
       dragId = idx; committed = false; fig.classList.add("dragging");
       e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(idx));
       const p = fig.querySelector(".ph"); if (p) e.dataTransfer.setDragImage(p, p.offsetWidth / 2, p.offsetHeight / 2);
     };
     fig.ondragend = () => { fig.classList.remove("dragging"); fig.draggable = false; const was = committed; dragId = null; if (!was) render(); };
-    const b = el("button", { className: "item", type: "button" }, `<div class="ph${own ? "" : " empty"}"><img src="${src}" alt="${esc(cap)}" loading="lazy" decoding="async" draggable="false"></div>`);
-    b.onclick = () => own ? openLb(gallery(idx, capOf(idx)), 0, b.querySelector("img")) : ask(idx);
+    const b = el("button", { className: "item", type: "button" }, `<div class="ph${own || !EDIT ? "" : " empty"}"><img src="${src}" alt="${esc(cap)}" loading="lazy" decoding="async" draggable="false"></div>`);
+    b.onclick = () => own ? openLb(gallery(idx, capOf(idx)), 0, b.querySelector("img")) : EDIT && ask(idx);
     fig.append(b);
     const fc = el("figcaption", { className: "cap" });
     fc.append(editable(idx, "client", "Client"), el("span", { className: "sep", textContent: "|" }), editable(idx, "date", "Date"));
     fig.append(fc);
-    if (own) fig.append(el("button", { className: "swap", type: "button", textContent: "Replace", onclick: () => ask(idx) }));
+    if (own && EDIT) fig.append(el("button", { className: "swap", type: "button", textContent: "Replace", onclick: () => ask(idx) }));
 
     const box = el("div", { className: "extra" });
     const list = extras[idx] || [];
@@ -309,7 +321,7 @@ function render() {
         const t = el("div", { className: "thumb" });
         const open = el("button", { type: "button", ariaLabel: "Open image " + (j + 1), onclick: () => openLb(gallery(idx, capOf(idx)), j + (own ? 1 : 0), t.querySelector("img")) }, `<img src="${u}" alt="" loading="lazy" decoding="async">`);
         const rm = el("button", { className: "rm", type: "button", ariaLabel: "Remove image", textContent: "\u00d7", onclick: () => { list.splice(j, 1); render(); saveExtras(idx); } });
-        t.append(open, rm); th.append(t);
+        t.append(open); if (EDIT) t.append(rm); th.append(t);
       });
       box.append(th);
     }
@@ -318,7 +330,8 @@ function render() {
     drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
     drop.ondragleave = () => drop.classList.remove("over");
     drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); addExtras(idx, e.dataTransfer.files); };
-    box.append(drop); fig.append(box);
+    if (EDIT) box.append(drop);
+    if (box.children.length) fig.append(box);
     g.append(fig);
   });
   const n = Math.ceil(works.length / SITE.perPage);
@@ -475,6 +488,68 @@ form.onsubmit = async e => {
     setStatus(`The message could not be sent from here. <a href="${href}">Send it with your email app instead</a>.`, "err", true);
   } finally { sendBtn.disabled = false; }
 };
+
+/* export: builds a ZIP with index.html (public version) and an images folder, ready to upload to GitHub */
+if (PUB) $("exportBtn").remove(); else $("exportBtn").onclick = exportSite;
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = u => { let c = ~0; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 255] ^ (c >>> 8); return ~c >>> 0; };
+function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], central = [], d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(10, time, true); lh.setUint16(12, date, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true); lh.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(lh.buffer), name, f.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(12, time, true); ch.setUint16(14, date, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, size, true); ch.setUint32(24, size, true); ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    off += 30 + name.length + size;
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, central.reduce((a, p) => a + p.length, 0), true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: "application/zip" });
+}
+const EXT = { jpeg: "jpg", "svg+xml": "svg", "x-icon": "ico" };
+function dataFile(url) {
+  const mime = url.slice(5, url.indexOf(";") > 0 ? Math.min(url.indexOf(";"), url.indexOf(",")) : url.indexOf(",")).split("/")[1] || "jpeg";
+  const i = url.indexOf(","), body = url.slice(i + 1);
+  let bytes;
+  if (/;base64/.test(url.slice(0, i))) { const bin = atob(body); bytes = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k); }
+  else bytes = new TextEncoder().encode(decodeURIComponent(body));
+  return { bytes, ext: EXT[mime] || mime.replace(/[^a-z0-9]/g, "") || "jpg" };
+}
+async function exportSite() {
+  const btn = $("exportBtn"), label = btn.textContent;
+  const tiles = order.map(id => ({ id, imgs: [uploads[id] || works[id].img].concat(extras[id] || []).filter(Boolean) })).filter(t => t.imgs.length);
+  if (!tiles.length) { alert("Add at least one picture first, then export."); return; }
+  btn.disabled = true; btn.textContent = "Preparing...";
+  await new Promise(r => setTimeout(r, 40));
+  try {
+    const files = [], pad = n => String(n).padStart(2, "0");
+    const data = { works: tiles.map((t, n) => {
+      const paths = t.imgs.map((u, k) => {
+        if (!u.startsWith("data:")) return u;
+        const f = dataFile(u), path = `images/${pad(n + 1)}-${k + 1}.${f.ext}`;
+        files.push({ name: path, data: f.bytes }); return path;
+      });
+      return { img: paths[0], extras: paths.slice(1), client: textOf(t.id, "client"), date: textOf(t.id, "date") };
+    }) };
+    const tag = "<scr" + "ipt>";
+    const inject = tag + "window.PUBLISHED = " + JSON.stringify(data).replace(/</g, "\\u003c") + ";</scr" + "ipt>\n";
+    const html = PRISTINE.replace(tag, () => inject + tag);
+    const readme = "Upload index.html and the images folder to your GitHub repository (Add file > Upload files),\nthen turn on GitHub Pages in the repository settings (Settings > Pages > Deploy from a branch).\n";
+    files.unshift({ name: "index.html", data: new TextEncoder().encode(html) }, { name: "README.txt", data: new TextEncoder().encode(readme) });
+    const blob = makeZip(files), a = el("a", { href: URL.createObjectURL(blob), download: "35-labs-website.zip" });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    btn.textContent = `Exported ${tiles.length} projects (${(blob.size / 1048576).toFixed(1)} MB)`;
+  } catch (e) { btn.textContent = "Export failed"; console.error(e); }
+  setTimeout(() => { btn.textContent = label; btn.disabled = false; }, 4000);
+}
 </script>
 </body>
 </html>
